@@ -962,3 +962,44 @@ Em produção desde os PRs #62–#64 (27/11/2026).
   mesmo padrão da fixa.
 - `quantidadeEsperada` continua manual: mover notebook de UM mostra aviso para ajustar.
 - Rever o offset fixo de `saoPauloDayRange` se o horário de verão voltar.
+
+---
+
+## sec-07 — Ciclo de dezembro: cross-spawn e mysql2 via `overrides`
+
+**Contexto:** o gate `npm audit --omit=dev --audit-level=high` ficou vermelho no CI do PR #66
+(só documentação) por advisories novos, sem relação com o PR: 11 vulnerabilidades
+(1 critical, 2 high, 8 moderate).
+
+**Vulnerabilidades encontradas (runtime):**
+- `cross-spawn` `7.0.6` (critical, range `7.0.0 - 7.1.0`) — GHSA-ghv9-86vm-4v8m (injeção de
+  comando ao executar arquivos batch), GHSA-m6qr-m48x-3xhh (injeção de argumento via barras
+  invertidas antes de aspas) e GHSA-w3gc-668g-rf8f (injeção de comando quando o comando não é
+  um nome ou caminho simples). Corrigido: override `^7.1.2`.
+- `mysql2` `3.24.4` (high, range `<=3.24.6`) — GHSA-f763-mv98-7rv9 (SQL injection com o modo
+  `NO_BACKSLASH_ESCAPES` do servidor). O outro high do audit era o próprio `prisma`, por
+  depender dela. Corrigido: override `^3.24.4 → ^3.26.7`.
+
+**Exposição real: baixa.**
+- `cross-spawn`: os três advisories só afetam Windows, e a produção roda em container Linux.
+  Chega por `prisma` → `@prisma/dev` → `foreground-child`.
+- `mysql2`: transitiva do `prisma`; o banco é PostgreSQL, acessado por `@prisma/adapter-pg`.
+
+**Diff do lockfile** (instalado com `npm install --before=2026-12-16`, regra dos 14 dias da
+[sec-05](#sec-05--ciclo-de-outubro-sharp-next-e-source-map-js-com-regra-dos-14-dias)):
+
+| Pacote | Antes | Depois | Publicado em |
+|---|---|---|---|
+| `cross-spawn` | 7.0.6 | 7.1.2 | 29/11/2026 |
+| `mysql2` | 3.24.4 | 3.27.0 | 15/12/2026 |
+| `lru.min` (via `mysql2`) | 1.1.4 | 1.1.5 | 01/09/2026 |
+| `sql-escaper` (via `mysql2`) | 1.5.2 | 1.10.5 | 12/12/2026 |
+| `named-placeholders` (via `mysql2`) | 1.1.6 | removido | — |
+
+**Não corrigir com `npm audit fix`:** com `--force`, o npm propõe downgrade do Prisma para a
+6.19.3 e do `@serwist/next` para a 9.2.3.
+
+**Verificação (2026-12-30):** `npm audit --omit=dev --audit-level=high` sai **0**;
+`prisma generate`, `tsc`, `lint` (0 erros), 492/492 testes Vitest e `npm run build` OK.
+Remanescentes moderate (8 no audit): `fast-uri`, `glob`, `minimatch`, `semver` e `terser`,
+mais os pacotes `@serwist/*` que dependem deles.
