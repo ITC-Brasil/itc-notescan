@@ -71,6 +71,18 @@ steps:
 - Prune restrito ao label `com.itc.project=notescan` (PR #51), definido no estágio
   final do Dockerfile.
 
+**Chave SSH restrita (30/12/2026):**
+- A chave usada pelo workflow foi trocada por uma exclusiva deste repositório.
+- No servidor, essa chave só executa um comando fixo,
+  `/usr/local/sbin/deploy-notescan`, com os mesmos passos do bloco `script:`:
+  `git pull --ff-only origin main`, `docker compose up -d --build` e
+  `docker image prune` com o label do projeto.
+- **Consequência:** o servidor ignora o bloco `script:` do `deploy.yml`. Para mudar
+  os passos do deploy é preciso alterar o comando no servidor; editar só o workflow
+  não tem efeito. Ao alterar o comando, atualizar também o `script:` e este documento.
+- `DEPLOY_HOST` e `DEPLOY_SSH_KEY` foram atualizados (valores: ver os secrets).
+  O `DEPLOY_HOST_FINGERPRINT` não mudou.
+
 **Secrets necessários:**
 - `DEPLOY_HOST`: hostname do servidor
 - `DEPLOY_PORT`: porta SSH
