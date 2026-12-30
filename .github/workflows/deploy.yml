@@ -26,6 +26,8 @@ jobs:
           fingerprint: ${{ secrets.DEPLOY_HOST_FINGERPRINT }}
           # Default é 10m; margem de segurança para o build frio ocasional.
           command_timeout: 20m
+          # ATENÇÃO: a chave no servidor executa um comando fixo e ignora este bloco.
+          # Editar o script abaixo não muda o deploy; ver docs/modules/06-cicd.md.
           script: |
             set -e
             cd /home/glpissh/docker/notescan

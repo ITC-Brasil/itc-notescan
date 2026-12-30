@@ -908,32 +908,98 @@ tratam `ARQUIVADO` e o recadastro (Reativar / Cadastrar como novo) conforme `nb-
   "Mostrar desativados" e a ação "Reativar".
 - Tooltips (shadcn `Tooltip`) e `aria-label` em todas as ações da tabela de agentes.
 
-**UMs itinerantes (27/11/2026):**
-- Notebooks de instrutores, pedagogas e coordenadoras acompanham as pessoas entre carretas.
-  Cada projeto tem uma UM `tipo = ITINERANTE` (QDFM-PEDAGÓGICO, BSBIA-PEDAGÓGICO,
-  SEDET-COORDENAÇÃO). As UMs existentes ficam `FIXA` e o fluxo delas não mudou.
-- Meta por conferência em `UMMetaCategoria` (`@@unique([umId, categoria])`), não em colunas
-  na UM: categorias novas (COORDENADORA) não exigem migration. Meta 0 não é gravada.
+## m8-02 — UMs itinerantes
+
+**Contexto:** notebooks de instrutores, pedagogas e coordenadoras acompanham as pessoas
+entre carretas, então não pertencem a nenhuma UM fixa e não cabem na conferência por
+lista ("quais faltam"). Eles ficam em uma UM `tipo = ITINERANTE` por projeto; o técnico os
+confere na carreta onde está. As UMs existentes ficam `FIXA` e o fluxo delas não mudou.
+Em produção desde os PRs #62–#64 (27/11/2026).
+
+**Alternativas consideradas:**
+- Metas em colunas na UM (rejeitado: cada categoria nova, como COORDENADORA, exigiria
+  migration). Ficou a tabela `UMMetaCategoria`.
+- Itinerante sempre CONCLUIDO_OK, com a cobertura só no dashboard (rejeitado na revisão:
+  a itinerante segue a regra de status da fixa).
+- Itens FALTANTE para notebooks específicos (rejeitado: sem carreta fixa, não dá para dizer
+  QUAL notebook falta numa conferência).
+- Rejeitar no servidor o status que não bate com a meta (rejeitado: a meta pode mudar entre
+  o scan offline e o sync, e a conferência nunca pode ser perdida).
+- Aviso de "já lido por outro técnico" (removido: cada técnico fica numa carreta, então dois
+  técnicos não leem o mesmo notebook).
+- LifecycleEvent de troca de carreta (rejeitado: duplicaria ConferenceItem + `umFisicaId`).
+
+**Decisão:**
+- `UM.tipo` (FIXA | ITINERANTE, default FIXA). Meta por conferência em `UMMetaCategoria`
+  (`@@unique([umId, categoria])`); meta 0 não é gravada. Trocar o tipo de uma UM que já tem
+  conferências: 409 (mudaria o sentido do histórico).
 - `Notebook.categoria` (INSTRUTOR | PEDAGOGA | COORDENADORA): obrigatória em UM itinerante,
   proibida em UM fixa (`validateCategorias`, 400).
-- Trocar o tipo de uma UM que já tem conferências: 409 (mudaria o sentido do histórico).
-- `Conference.umFisicaId` (FK Restrict, relação nomeada): UM FIXA do mesmo projeto onde o
-  técnico estava. Conferência itinerante envia só ESCANEADO e pode ser enviada a qualquer
-  momento, como a fixa. Status: CONCLUIDO_OK com todas as metas por categoria atingidas,
-  senão CONCLUIDO_FALTANTES. Como o notebook itinerante não tem carreta, não dá para dizer
-  QUAL falta: o faltante é a diferença por categoria ("Instrutores 4/5 — falta 1"), sem item
-  FALTANTE. O servidor valida a forma (`checkConferenceShape`, 400) e recalcula o status pela
-  meta atual da UM; se a meta mudou entre o scan offline e o sync, grava o recalculado e loga
-  em vez de rejeitar (a conferência nunca pode ser perdida). A meta usada fica gravada em
-  `ConferenceMeta`, para o histórico não mudar se a meta da UM mudar depois. Não valida
-  posse dos notebooks.
-- Itinerante não conta para `metaDiaria` nem para o 409.
-- Cobertura do grupo, por dia em America/Sao_Paulo: notebook ATIVO coberto = ESCANEADO em
-  2+ conferências no dia (abertura e fechamento). Sem campo de turno. Offset fixo -03:00
-  (`saoPauloDayRange`); rever se o horário de verão voltar.
-- Sem aviso de "já lido por outro técnico": cada técnico fica numa carreta, então dois
-  técnicos não leem o mesmo notebook.
+- `Conference.umFisicaId` (FK Restrict, relação nomeada): a carreta, UM FIXA do mesmo
+  projeto onde o técnico estava.
+- Conferência itinerante envia só ESCANEADO e pode ser enviada a qualquer momento, como a
+  fixa. Status: CONCLUIDO_OK com todas as metas por categoria atingidas, senão
+  CONCLUIDO_FALTANTES. O faltante é a diferença por categoria ("Instrutores 4/5 — falta 1"),
+  sem item FALTANTE.
+- O servidor valida a forma (`checkConferenceShape`, 400) e recalcula o status pela meta
+  atual da UM; se divergir do enviado, grava o recalculado e registra no log. A meta usada
+  fica gravada em `ConferenceMeta`, para o histórico não mudar se a meta da UM mudar depois.
+  Não valida posse dos notebooks.
+- Itinerante não conta para `metaDiaria` nem para o 409. Na tela inicial, o botão "NOVA
+  CONFERÊNCIA" fica sempre habilitado; com a meta atingida, as UMs fixas aparecem
+  desabilitadas no seletor e as itinerantes e as carretas seguem liberadas.
+- Cobertura do dia, em America/Sao_Paulo: notebook ATIVO coberto = ESCANEADO em 2+
+  conferências no dia (abertura e fechamento). Sem campo de turno. Offset fixo -03:00
+  (`saoPauloDayRange`).
+- Histórico de localização vem de ConferenceItem + `umFisicaId`
+  (`GET /api/notebooks/[id]/locations`).
+
+**Consequências:**
+- Migrations só com adições (`ums_itinerantes`, `itinerante_meta_snapshot`); UMs
+  existentes viram FIXA pelo default.
 - Dexie sem versão nova: `umFisicaId` vai dentro do payload da outbox.
-- Histórico de localização vem de ConferenceItem + `umFisicaId`; sem LifecycleEvent de
-  troca de UM física (seria a mesma informação duplicada).
+- Resumo, dashboard, histórico do técnico e Telegram mostram faltantes por categoria no
+  mesmo padrão da fixa.
 - `quantidadeEsperada` continua manual: mover notebook de UM mostra aviso para ajustar.
+- Rever o offset fixo de `saoPauloDayRange` se o horário de verão voltar.
+
+---
+
+## sec-07 — Ciclo de dezembro: cross-spawn e mysql2 via `overrides`
+
+**Contexto:** o gate `npm audit --omit=dev --audit-level=high` ficou vermelho no CI do PR #66
+(só documentação) por advisories novos, sem relação com o PR: 11 vulnerabilidades
+(1 critical, 2 high, 8 moderate).
+
+**Vulnerabilidades encontradas (runtime):**
+- `cross-spawn` `7.0.6` (critical, range `7.0.0 - 7.1.0`) — GHSA-ghv9-86vm-4v8m (injeção de
+  comando ao executar arquivos batch), GHSA-m6qr-m48x-3xhh (injeção de argumento via barras
+  invertidas antes de aspas) e GHSA-w3gc-668g-rf8f (injeção de comando quando o comando não é
+  um nome ou caminho simples). Corrigido: override `^7.1.2`.
+- `mysql2` `3.24.4` (high, range `<=3.24.6`) — GHSA-f763-mv98-7rv9 (SQL injection com o modo
+  `NO_BACKSLASH_ESCAPES` do servidor). O outro high do audit era o próprio `prisma`, por
+  depender dela. Corrigido: override `^3.24.4 → ^3.26.7`.
+
+**Exposição real: baixa.**
+- `cross-spawn`: os três advisories só afetam Windows, e a produção roda em container Linux.
+  Chega por `prisma` → `@prisma/dev` → `foreground-child`.
+- `mysql2`: transitiva do `prisma`; o banco é PostgreSQL, acessado por `@prisma/adapter-pg`.
+
+**Diff do lockfile** (instalado com `npm install --before=2026-12-16`, regra dos 14 dias da
+[sec-05](#sec-05--ciclo-de-outubro-sharp-next-e-source-map-js-com-regra-dos-14-dias)):
+
+| Pacote | Antes | Depois | Publicado em |
+|---|---|---|---|
+| `cross-spawn` | 7.0.6 | 7.1.2 | 29/11/2026 |
+| `mysql2` | 3.24.4 | 3.27.0 | 15/12/2026 |
+| `lru.min` (via `mysql2`) | 1.1.4 | 1.1.5 | 01/09/2026 |
+| `sql-escaper` (via `mysql2`) | 1.5.2 | 1.10.5 | 12/12/2026 |
+| `named-placeholders` (via `mysql2`) | 1.1.6 | removido | — |
+
+**Não corrigir com `npm audit fix`:** com `--force`, o npm propõe downgrade do Prisma para a
+6.19.3 e do `@serwist/next` para a 9.2.3.
+
+**Verificação (2026-12-30):** `npm audit --omit=dev --audit-level=high` sai **0**;
+`prisma generate`, `tsc`, `lint` (0 erros), 492/492 testes Vitest e `npm run build` OK.
+Remanescentes moderate (8 no audit): `fast-uri`, `glob`, `minimatch`, `semver` e `terser`,
+mais os pacotes `@serwist/*` que dependem deles.
